@@ -37,6 +37,7 @@
 		
 		<service
 			android:name=".PostureTileService"
+			android:label="Active Screen"
 			android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
 			android:icon="@drawable/ic_posture_tile"
 			android:exported="true">
