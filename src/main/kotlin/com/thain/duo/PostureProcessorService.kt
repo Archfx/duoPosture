@@ -15,6 +15,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.graphics.PixelFormat
 import android.provider.Settings
+import android.provider.DeviceConfig
 import android.os.IBinder
 import android.os.IHwBinder
 import android.os.Handler
@@ -767,7 +768,10 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
     inner class HingeAngleSensorListener : SensorEventListener {
         override fun onSensorChanged(sensorEvent: SensorEvent) {
             val angle = sensorEvent.values[0].toInt()
-            setHingeAngle(angle);
+            setHingeAngle(angle)
+
+            // Disable in a Open position past 
+            setFlipToScreenOffEnabled(angle < 220)
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) { }
@@ -854,6 +858,15 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
             context.sendBroadcastAsUser(intent, userHandle)
         }
         previousTablet = isTablet
+    }
+
+    fun setFlipToScreenOffEnabled(enabled: Boolean) {
+        DeviceConfig.setProperty(
+            DeviceConfig.NAMESPACE_ATTENTION_MANAGER_SERVICE, // "attention_manager_service"
+            "enable_flip_to_screen_off",
+            enabled.toString(),
+            /* makeDefault = */ false
+        )
     }
     
 
