@@ -123,6 +123,10 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
                         postureOverlayShown = false
                     }
                 }
+
+                MSG_REAPPLY_COMPOSITION -> {
+                    reapplyComposition()
+                }
             }
         }
     }
@@ -780,10 +784,31 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
     inner class ScreenStateBroadcastReceiver: BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_ON -> touchHalSetInteractive(true)
-                Intent.ACTION_SCREEN_OFF -> touchHalSetInteractive(false)
+                Intent.ACTION_SCREEN_ON -> {
+                    touchHalSetInteractive(true)
+                    // Duo 1: the display HAL refuses a composition while the panels are off
+                    // ("Displays are supposed to be turned off") and keeps the previous one,
+                    // turning one panel off again about 0.5 s after wake. Re-send the composition
+                    // now and once more after that point.
+                    if (!isDuo2) {
+                        handler.removeMessages(MSG_REAPPLY_COMPOSITION)
+                        handler.sendEmptyMessage(MSG_REAPPLY_COMPOSITION)
+                        handler.sendEmptyMessageDelayed(MSG_REAPPLY_COMPOSITION, REAPPLY_COMPOSITION_DELAY_MS)
+                    }
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    handler.removeMessages(MSG_REAPPLY_COMPOSITION)
+                    touchHalSetInteractive(false)
+                }
             }
         }
+    }
+
+    private fun reapplyComposition() {
+        // Only the three real compositions; the initial value means none has been set yet.
+        if (currentDisplayComposition !in 0..2) return
+        Log.d(TAG, "Re-applying display composition ${currentDisplayComposition} after screen on")
+        setDisplay(currentDisplayComposition)
     }
 
     inner class PluggedInBroadcastReceiver: BroadcastReceiver() {
@@ -880,6 +905,9 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
         const val MSG_TURN_OFF_SENSORS: Int = 420
         const val MSG_SHOW_POSTURE: Int = 5
         const val MSG_HIDE_POSTURE: Int = 6
+        const val MSG_REAPPLY_COMPOSITION: Int = 7
+        // The HAL's partial panel-off came about 520 ms after SCREEN_ON in the issue 330 logs.
+        const val REAPPLY_COMPOSITION_DELAY_MS: Long = 1000
         var postureMode: PostureMode = PostureMode.Automatic
         private var instance: PostureProcessorService? = null
 
