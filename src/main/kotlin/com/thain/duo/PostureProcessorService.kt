@@ -352,6 +352,7 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
                 touchHalCompSet(composition)
             }
             currentDisplayComposition = composition
+            publishComposition(composition)
 
         } catch (e: Throwable) {
             Log.e(TAG, "Cannot set composition", e)
@@ -372,8 +373,19 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
                 touchHalCompSet(composition)
             }
             currentDisplayComposition = composition
+            publishComposition(composition)
         } catch (e: Throwable) {
             Log.e(TAG, "Cannot set display composition", e)
+        }
+    }
+
+    // Publishes the applied composition (0 left, 1 right, 2 both) for app-side code that cannot read the posture
+    // sensor, such as the com.microsoft.device-private PaneManager used by Surface Camera.
+    private fun publishComposition(composition: Int) {
+        try {
+            Settings.Global.putInt(contentResolver, DISPLAY_COMPOSITION_SETTING, composition)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot publish display composition", e)
         }
     }
 
@@ -908,6 +920,8 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
         const val MSG_REAPPLY_COMPOSITION: Int = 7
         // The HAL's partial panel-off came about 520 ms after SCREEN_ON in the issue 330 logs.
         const val REAPPLY_COMPOSITION_DELAY_MS: Long = 1000
+        // Settings.Global key holding the applied display composition (0 left, 1 right, 2 both).
+        const val DISPLAY_COMPOSITION_SETTING = "duo_display_composition"
         var postureMode: PostureMode = PostureMode.Automatic
         private var instance: PostureProcessorService? = null
 
