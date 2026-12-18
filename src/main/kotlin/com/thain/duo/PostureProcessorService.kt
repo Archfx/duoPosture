@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.provider.DeviceConfig
 import android.os.IBinder
 import android.os.IHwBinder
+import android.hidl.base.V1_0.IBase
 import android.os.Handler
 import android.os.HwRemoteBinder
 import android.os.Looper
@@ -128,6 +129,58 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
                     reapplyComposition()
                 }
             }
+        }
+    }
+
+    // Reconnects a HAL after it died. Its own handler, so removeCallbacksAndMessages(null) on `handler`
+    // (setComposition, hall open) cannot cancel a pending reconnect.
+    private val halHandler: Handler = Handler(Looper.getMainLooper())
+    // True from the first failed reconnect attempt until the HALs are back; meanwhile connectHalIfNeeded()
+    // stays out of the way so the main thread never blocks in getService(true) waiting for a dead HAL.
+    private var halReconnectPending: Boolean = false
+    private val reconnectHal: Runnable = object : Runnable {
+        override fun run() {
+            if (!isAlive(displayHal)) displayHal = null
+            if (!isAlive(touchHal)) touchHal = null
+            if (!isAlive(touchHalV3)) touchHalV3 = null
+            try {
+                if (displayHal == null) {
+                    displayHal = IDisplayTopology.getService(false)
+                    displayHal?.linkToDeath(this@PostureProcessorService, DISPLAY_HAL_DEATH_COOKIE)
+                }
+            } catch (e: Throwable) {
+                displayHal = null
+            }
+            try {
+                if (isDuo2 && touchHalV3 == null) {
+                    touchHalV3 = ITouchPenV1_3.getService(false)
+                    touchHalV3?.linkToDeath(this@PostureProcessorService, TOUCHPEN_HAL_DEATH_COOKIE)
+                } else if (!isDuo2 && touchHal == null) {
+                    touchHal = ITouchPenV1_0.getService(false)
+                    touchHal?.linkToDeath(this@PostureProcessorService, TOUCHPEN_HAL_DEATH_COOKIE)
+                }
+            } catch (e: Throwable) {
+                if (isDuo2) touchHalV3 = null else touchHal = null
+            }
+            if (displayHal == null || (isDuo2 && touchHalV3 == null) || (!isDuo2 && touchHal == null)) {
+                halReconnectPending = true
+                Log.d(TAG, "HAL not back yet, retrying")
+                halHandler.postDelayed(this, HAL_RETRY_DELAY_MS)
+                return
+            }
+            halReconnectPending = false
+            Log.d(TAG, "HAL reconnected")
+            if (currentDisplayComposition in 0..2) setComposition(currentDisplayComposition)
+        }
+    }
+
+    private fun isAlive(hal: IBase?): Boolean {
+        if (hal == null) return false
+        return try {
+            hal.ping()
+            true
+        } catch (e: Throwable) {
+            false
         }
     }
 
@@ -319,6 +372,7 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
     }
 
     private fun connectHalIfNeeded() {
+        if (halReconnectPending) return
         if (displayHal == null || (touchHal == null && !isDuo2) || (touchHalV3 == null && isDuo2) ) {
             connectHal()
         }
@@ -392,6 +446,7 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
     override fun onDestroy() {
         instance = null
         super.onDestroy()
+        halHandler.removeCallbacksAndMessages(null)
         postureSensor?.let {
             sensorManager!!.unregisterListener(postureSensorListener, postureSensor)
         }
@@ -867,11 +922,13 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
      * HwBinder.DeathRecipient
      */
 
+    // Runs on the HwBinder death-notification thread: only schedule the reconnect, which runs on the main
+    // thread. One pending reconnect at a time; a burst of deaths (both HALs, duplicate links) collapses into it.
     override fun serviceDied(cookie: Long) {
         if ((cookie == DISPLAY_HAL_DEATH_COOKIE) || (cookie == TOUCHPEN_HAL_DEATH_COOKIE)) {
-            Log.d(TAG, "HAL died!")
-                connectHal()
-                setComposition(currentDisplayComposition)
+            Log.d(TAG, "HAL died (cookie $cookie)")
+            halHandler.removeCallbacks(reconnectHal)
+            halHandler.postDelayed(reconnectHal, HAL_RECONNECT_DELAY_MS)
         }
     }
 
@@ -898,6 +955,8 @@ public class PostureProcessorService : Service(), IHwBinder.DeathRecipient {
     companion object {
         const val DISPLAY_HAL_DEATH_COOKIE: Long = 1337
         const val TOUCHPEN_HAL_DEATH_COOKIE: Long = 1338
+        const val HAL_RECONNECT_DELAY_MS: Long = 500
+        const val HAL_RETRY_DELAY_MS: Long = 1000
         const val TAG = "POSTURE PROCESSOR"
         const val MSG_DISPLAY_LEFT: Int = 0
         const val MSG_DISPLAY_RIGHT: Int = 1
